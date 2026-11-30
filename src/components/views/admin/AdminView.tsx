@@ -3,6 +3,7 @@
 import { useEffect, useState, useMemo } from "react";
 import { useStore } from "@/lib/store";
 import { Product, Category, Order, Coupon, Banner, Settings } from "@/lib/types";
+import { dataApi } from "@/lib/mock-data";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -17,7 +18,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatBDT, formatDateTime, formatDate, parseImages } from "@/lib/format";
-import { LayoutDashboard, Package, ShoppingCart, Users, Image as ImageIcon, Ticket, Settings as SettingsIcon, FolderTree, Plus, Edit, Trash2, Eye, Search, Menu, LogOut, TrendingUp, DollarSign, ShoppingBag, ArrowUpRight } from "lucide-react";
+import { LayoutDashboard, Package, ShoppingCart, Users, Image as ImageIcon, Ticket, Settings as SettingsIcon, FolderTree, Plus, Edit, Trash2, Eye, Search, Menu, LogOut, TrendingUp, DollarSign, ShoppingBag, ArrowUpRight, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 
 const STATUS_COLORS: Record<string, string> = {
@@ -87,7 +88,7 @@ export function AdminView() {
         </button>
       ))}
       <Separator className="my-2 bg-zinc-800" />
-      <button onClick={async () => { await fetch("/api/auth/logout", { method: "POST" }); setUser(null); navigate("home"); toast.success("Logged out"); }} className="flex items-center gap-3 w-full px-3 py-2.5 text-sm rounded-lg text-zinc-300 hover:bg-zinc-800">
+      <button onClick={() => { try { localStorage.removeItem("lalbazar_session"); } catch {} setUser(null); navigate("home"); toast.success("Logged out"); }} className="flex items-center gap-3 w-full px-3 py-2.5 text-sm rounded-lg text-zinc-300 hover:bg-zinc-800">
         <LogOut className="w-4 h-4" /> Logout
       </button>
       <button onClick={() => navigate("home")} className="flex items-center gap-3 w-full px-3 py-2.5 text-sm rounded-lg text-zinc-300 hover:bg-zinc-800">
@@ -131,10 +132,28 @@ export function AdminView() {
 
 function Dashboard() {
   const [data, setData] = useState<any>(null);
-  useEffect(() => { fetch("/api/admin/dashboard").then((r) => r.json()).then(setData); }, []);
-  if (!data) return <SkeletonLoader />;
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    try {
+      const d = dataApi.getDashboardStats();
+      setData(d);
+    } catch {
+      setError("Failed to load dashboard data");
+    }
+  }, []);
+  if (error) return (
+    <div className="space-y-4">
+      <div><h1 className="text-2xl font-bold">Dashboard</h1></div>
+      <Card><CardContent className="py-10 text-center">
+        <div className="text-4xl mb-3">⚠️</div>
+        <h3 className="font-semibold mb-1">{error}</h3>
+        <p className="text-sm text-zinc-500">Make sure you are logged in as admin and the demo data is initialized.</p>
+      </CardContent></Card>
+    </div>
+  );
+  if (!data || !data.months || !data.stats) return <SkeletonLoader />;
   const { stats, recentOrders, topProducts, months, statusCounts } = data;
-  const maxRevenue = Math.max(...months.map((m: any) => m.revenue), 1);
+  const maxRevenue = Math.max(...(months || []).map((m: any) => m.revenue), 1);
 
   return (
     <div className="space-y-6">
@@ -247,15 +266,17 @@ function ProductsAdmin() {
 
   const load = () => {
     setLoading(true);
-    fetch(`/api/products?admin=true&limit=100${search ? `&search=${encodeURIComponent(search)}` : ""}`).then((r) => r.json()).then((d) => setProducts(d.products || [])).finally(() => setLoading(false));
+    const result = dataApi.getProducts({ admin: true, limit: 100, search: search || undefined });
+    setProducts(result.products);
+    setLoading(false);
   };
-  useEffect(() => { fetch("/api/categories").then((r) => r.json()).then((d) => setCategories(d.categories || [])); load(); }, []);
-  useEffect(() => { const t = setTimeout(load, 300); return () => clearTimeout(t); }, [search]);
+  useEffect(() => { setCategories(dataApi.getCategories()); load();   }, []);
+  useEffect(() => { const t = setTimeout(load, 300); return () => clearTimeout(t);   }, [search]);
 
-  const handleDelete = async (slug: string) => {
+  const handleDelete = (id: string) => {
     if (!confirm("Delete this product?")) return;
-    const res = await fetch(`/api/products/${slug}`, { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ session: { role: "ADMIN" } }) });
-    if (res.ok) { toast.success("Product deleted"); load(); } else toast.error("Delete failed");
+    const ok = dataApi.deleteProduct(id);
+    if (ok) { toast.success("Product deleted"); load(); } else toast.error("Delete failed");
   };
 
   return (
@@ -281,7 +302,7 @@ function ProductsAdmin() {
                     <TableCell className="text-sm font-medium">{formatBDT(p.salePrice ?? p.regularPrice)}</TableCell>
                     <TableCell><Badge variant={p.stock > 10 ? "secondary" : p.stock > 0 ? "outline" : "destructive"}>{p.stock}</Badge></TableCell>
                     <TableCell><Badge variant={p.isActive ? "secondary" : "outline"}>{p.isActive ? "Active" : "Hidden"}</Badge></TableCell>
-                    <TableCell><div className="flex gap-1"><Button size="icon" variant="ghost" onClick={() => { setEditing(p); setDialogOpen(true); }}><Edit className="w-4 h-4" /></Button><Button size="icon" variant="ghost" onClick={() => handleDelete(p.slug)}><Trash2 className="w-4 h-4 text-red-500" /></Button></div></TableCell>
+                    <TableCell><div className="flex gap-1"><Button size="icon" variant="ghost" onClick={() => { setEditing(p); setDialogOpen(true); }}><Edit className="w-4 h-4" /></Button><Button size="icon" variant="ghost" onClick={() => handleDelete(p.id)}><Trash2 className="w-4 h-4 text-red-500" /></Button></div></TableCell>
                   </TableRow>
                 ))}
             </TableBody>
@@ -302,16 +323,50 @@ function ProductEditor({ open, onOpenChange, product, categories, onSaved }: any
     return out;
   }, [categories]);
 
-  const submit = async () => {
+  const submit = () => {
     if (!form.name || !form.categoryId || !form.regularPrice) return toast.error("Name, category and price are required");
     const isEdit = !!product;
-    const url = isEdit ? `/api/products/${product.slug}` : "/api/products";
-    const method = isEdit ? "PUT" : "POST";
-    const body: any = { ...form, session: { role: "ADMIN" }, images: typeof form.images === "string" ? form.images.split("\n").filter(Boolean) : form.images };
-    if (!isEdit) body.slug = form.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
-    const res = await fetch(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-    if (res.ok) { toast.success(isEdit ? "Product updated" : "Product created"); onSaved(); }
-    else { const e = await res.json(); toast.error(e.error || "Failed"); }
+    const imagesArr = typeof form.images === "string" ? form.images.split("\n").filter(Boolean) : (form.images || []);
+    const category = categories.find((c: Category) => c.id === form.categoryId);
+    const base: any = {
+      name: form.name,
+      nameBn: form.nameBn || null,
+      slug: form.slug || form.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, ""),
+      description: form.description || "",
+      shortDesc: form.shortDesc || null,
+      categoryId: form.categoryId,
+      categoryName: category?.name,
+      categorySlug: category?.slug,
+      brand: form.brand || null,
+      sku: form.sku || null,
+      unit: form.unit || null,
+      regularPrice: Number(form.regularPrice),
+      salePrice: form.salePrice ? Number(form.salePrice) : null,
+      stock: Number(form.stock || 0),
+      weight: form.weight ? Number(form.weight) : null,
+      images: imagesArr,
+      tags: form.tags || null,
+      rating: Number(form.rating ?? 0),
+      reviewCount: Number(form.reviewCount ?? 0),
+      soldCount: Number(form.soldCount ?? 0),
+      isFeatured: !!form.isFeatured,
+      isBestSeller: !!form.isBestSeller,
+      isNewArrival: !!form.isNewArrival,
+      isSpecialOffer: !!form.isSpecialOffer,
+      isActive: form.isActive !== false,
+    };
+    try {
+      if (isEdit) {
+        dataApi.updateProduct(product.id, base);
+        toast.success("Product updated");
+      } else {
+        dataApi.createProduct(base);
+        toast.success("Product created");
+      }
+      onSaved();
+    } catch (e: any) {
+      toast.error(e?.message || "Failed");
+    }
   };
 
   return (
@@ -350,13 +405,18 @@ function OrdersAdmin() {
   const [selected, setSelected] = useState<Order | null>(null);
   const [filter, setFilter] = useState("ALL");
 
-  const load = () => { setLoading(true); fetch("/api/orders?role=ADMIN").then((r) => r.json()).then((d) => setOrders(d.orders || [])).finally(() => setLoading(false)); };
+  const load = () => { setLoading(true); setOrders(dataApi.getOrders()); setLoading(false); };
   useEffect(() => { load(); }, []);
   const filtered = filter === "ALL" ? orders : orders.filter((o) => o.status === filter);
-  const updateStatus = async (id: string, status: string) => {
-    const res = await fetch(`/api/orders/${id}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status }) });
-    if (res.ok) { toast.success(`Order marked as ${status}`); load(); if (selected?.id === id) { const d = await res.json(); setSelected(d.order); } }
-    else toast.error("Update failed");
+  const updateStatus = (id: string, status: string) => {
+    const updated = dataApi.updateOrderStatus(id, status);
+    if (updated) {
+      toast.success(`Order marked as ${status}`);
+      load();
+      if (selected?.id === id) setSelected(updated);
+    } else {
+      toast.error("Update failed");
+    }
   };
 
   return (
@@ -431,7 +491,18 @@ function OrdersAdmin() {
 function CustomersAdmin() {
   const [customers, setCustomers] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
-  useEffect(() => { fetch("/api/admin/customers").then((r) => r.json()).then((d) => setCustomers(d.customers || [])).finally(() => setLoading(false)); }, []);
+  useEffect(() => {
+    try {
+      const allOrders = dataApi.getOrders();
+      const list = dataApi.getCustomers().map((c) => {
+        const orders = allOrders.filter((o) => o.customerPhone === c.phone || (o.customerEmail && o.customerEmail === c.email));
+        return { ...c, orders };
+      });
+      setCustomers(list);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
   return (
     <div className="space-y-4">
       <div><h1 className="text-2xl font-bold">Customers</h1><p className="text-sm text-zinc-500">{customers.length} registered customers</p></div>
@@ -462,11 +533,26 @@ function CustomersAdmin() {
 function CategoriesAdmin() {
   const [categories, setCategories] = useState<Category[]>([]);
   const [form, setForm] = useState({ name: "", nameBn: "", icon: "", parentId: "", featured: false });
-  useEffect(() => { fetch("/api/categories").then((r) => r.json()).then((d) => setCategories(d.categories || [])); }, []);
-  const submit = async () => {
+  useEffect(() => { setCategories(dataApi.getCategories()); }, []);
+  const submit = () => {
     if (!form.name) return toast.error("Name required");
-    const res = await fetch("/api/categories", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...form, session: { role: "ADMIN" } }) });
-    if (res.ok) { toast.success("Category added"); setForm({ name: "", nameBn: "", icon: "", parentId: "", featured: false }); fetch("/api/categories").then((r) => r.json()).then((d) => setCategories(d.categories || [])); }
+    try {
+      dataApi.createCategory({
+        name: form.name,
+        nameBn: form.nameBn || null,
+        slug: form.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, ""),
+        icon: form.icon || null,
+        image: null,
+        parentId: form.parentId || null,
+        order: 0,
+        featured: !!form.featured,
+      });
+      toast.success("Category added");
+      setForm({ name: "", nameBn: "", icon: "", parentId: "", featured: false });
+      setCategories(dataApi.getCategories());
+    } catch {
+      toast.error("Failed to add category");
+    }
   };
   return (
     <div className="space-y-4">
@@ -498,11 +584,25 @@ function CategoriesAdmin() {
 function BannersAdmin() {
   const [banners, setBanners] = useState<Banner[]>([]);
   const [form, setForm] = useState({ title: "", subtitle: "", image: "", link: "", buttonText: "Shop Now", position: "HERO", order: 1 });
-  useEffect(() => { fetch("/api/banners").then((r) => r.json()).then((d) => setBanners(d.banners || [])); }, []);
-  const submit = async () => {
+  useEffect(() => { setBanners(dataApi.getBanners()); }, []);
+  const submit = () => {
     if (!form.title || !form.image) return toast.error("Title and image required");
-    const res = await fetch("/api/banners", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...form, session: { role: "ADMIN" } }) });
-    if (res.ok) { toast.success("Banner added"); setForm({ title: "", subtitle: "", image: "", link: "", buttonText: "Shop Now", position: "HERO", order: 1 }); fetch("/api/banners").then((r) => r.json()).then((d) => setBanners(d.banners || [])); }
+    try {
+      dataApi.createBanner({
+        title: form.title,
+        subtitle: form.subtitle || null,
+        image: form.image,
+        link: form.link || null,
+        buttonText: form.buttonText || null,
+        position: form.position,
+        order: Number(form.order),
+      });
+      toast.success("Banner added");
+      setForm({ title: "", subtitle: "", image: "", link: "", buttonText: "Shop Now", position: "HERO", order: 1 });
+      setBanners(dataApi.getBanners());
+    } catch {
+      toast.error("Failed to add banner");
+    }
   };
   return (
     <div className="space-y-4">
@@ -536,12 +636,26 @@ function BannersAdmin() {
 function CouponsAdmin() {
   const [coupons, setCoupons] = useState<Coupon[]>([]);
   const [form, setForm] = useState({ code: "", type: "PERCENTAGE", value: 10, minOrder: 0, maxDiscount: 0, usageLimit: 100, startDate: new Date().toISOString().slice(0, 10), endDate: new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10), isActive: true });
-  useEffect(() => { fetch("/api/admin/coupons").then((r) => r.json()).then((d) => setCoupons(d.coupons || [])); }, []);
-  const submit = async () => {
+  useEffect(() => { setCoupons(dataApi.getCoupons()); }, []);
+  const submit = () => {
     if (!form.code) return toast.error("Code required");
-    const res = await fetch("/api/admin/coupons", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...form, session: { role: "ADMIN" } }) });
-    if (res.ok) { toast.success("Coupon created"); fetch("/api/admin/coupons").then((r) => r.json()).then((d) => setCoupons(d.coupons || [])); }
-    else { const e = await res.json(); toast.error(e.error); }
+    try {
+      dataApi.createCoupon({
+        code: form.code.toUpperCase(),
+        type: form.type,
+        value: Number(form.value),
+        minOrder: Number(form.minOrder),
+        maxDiscount: Number(form.maxDiscount) || null,
+        usageLimit: Number(form.usageLimit) || null,
+        startDate: new Date(form.startDate).toISOString(),
+        endDate: new Date(form.endDate).toISOString(),
+        isActive: !!form.isActive,
+      });
+      toast.success("Coupon created");
+      setCoupons(dataApi.getCoupons());
+    } catch (e: any) {
+      toast.error(e?.message || "Failed to create coupon");
+    }
   };
   return (
     <div className="space-y-4">
@@ -585,11 +699,22 @@ function CouponsAdmin() {
 
 function SettingsAdmin() {
   const [s, setS] = useState<any>(null);
-  useEffect(() => { fetch("/api/settings").then((r) => r.json()).then((d) => setS(d.settings)); }, []);
+  useEffect(() => { setS(dataApi.getSettings()); }, []);
   if (!s) return <SkeletonLoader />;
-  const save = async () => {
-    const res = await fetch("/api/settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...s, session: { role: "ADMIN" } }) });
-    if (res.ok) toast.success("Settings saved");
+  const save = () => {
+    try {
+      const updated = dataApi.updateSettings({ ...s });
+      setS(updated);
+      toast.success("Settings saved");
+    } catch {
+      toast.error("Failed to save settings");
+    }
+  };
+  const resetDemo = () => {
+    if (!confirm("This will reset ALL demo data (products, orders, customers, coupons, banners, etc.) to defaults. Continue?")) return;
+    dataApi.reset();
+    toast.success("Demo data has been reset. Reloading...");
+    setTimeout(() => window.location.reload(), 800);
   };
   return (
     <div className="space-y-4">
@@ -621,6 +746,15 @@ function SettingsAdmin() {
         </CardContent>
       </Card>
       <Button onClick={save} size="lg">Save Settings</Button>
+      <Card className="border-red-200 bg-red-50/40">
+        <CardHeader><CardTitle className="text-base text-red-700">Danger Zone</CardTitle></CardHeader>
+        <CardContent className="space-y-3">
+          <p className="text-xs text-zinc-600">Reset all demo data (products, orders, customers, coupons, banners) back to its initial seeded state. This is useful when you have made many changes and want to start fresh.</p>
+          <Button variant="outline" className="border-red-300 text-red-700 hover:bg-red-50" onClick={resetDemo}>
+            <RefreshCw className="w-4 h-4 mr-1" /> Reset Demo Data
+          </Button>
+        </CardContent>
+      </Card>
     </div>
   );
 }
