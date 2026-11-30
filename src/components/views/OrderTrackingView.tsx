@@ -1,17 +1,18 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useStore } from "@/lib/store";
-import { Order } from "@/lib/types";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Separator } from "@/components/ui/separator";
-import { Badge } from "@/components/ui/badge";
-import { Skeleton } from "@/components/ui/skeleton";
+import { useStore } from "@lib/store";
+import { Order } from "@lib/types";
+import { dataApi } from "@lib/mock-data";
+import { Button } from "@components/ui/button";
+import { Input } from "@components/ui/input";
+import { Label } from "@components/ui/label";
+import { Card, CardContent, CardHeader, CardTitle } from "@components/ui/card";
+import { Separator } from "@components/ui/separator";
+import { Badge } from "@components/ui/badge";
+import { Skeleton } from "@components/ui/skeleton";
 import { Package, Search, MapPin, CreditCard, ShoppingBag, Truck, CheckCircle2, Clock, PackageCheck, XCircle, Phone, AlertCircle, Hash } from "lucide-react";
-import { formatBDT, formatDateTime } from "@/lib/format";
+import { formatBDT, formatDateTime } from "@lib/format";
 import { toast } from "sonner";
 
 const STEPS = [
@@ -26,6 +27,7 @@ const STEP_ORDER = ["PENDING", "CONFIRMED", "PROCESSING", "SHIPPED", "DELIVERED"
 export function OrderTrackingView() {
   const params = useStore((s) => s.params);
   const navigate = useStore((s) => s.navigate);
+
   const [orderNumber, setOrderNumber] = useState("");
   const [phone, setPhone] = useState("");
   const [order, setOrder] = useState<Order | null>(null);
@@ -33,18 +35,31 @@ export function OrderTrackingView() {
   const [error, setError] = useState<string | null>(null);
   const [searched, setSearched] = useState(false);
 
-  useEffect(() => { if (params.orderNumber) { setOrderNumber(params.orderNumber); void doTrack(params.orderNumber, ""); } }, [params.orderNumber]);
+  useEffect(() => {
+    if (params.orderNumber) {
+      setOrderNumber(params.orderNumber);
+      const found = dataApi.getOrderByNumber(params.orderNumber);
+      if (found) { setOrder(found); setSearched(true); }
+      else { setError("Order not found"); setSearched(true); }
+    }
+  }, [params.orderNumber]);
 
-  const doTrack = async (ono: string, ph: string) => {
+  const doTrack = (ono: string, ph: string) => {
     if (!ono.trim()) { toast.error("Please enter an order number"); return; }
     setLoading(true); setError(null); setSearched(true);
-    try {
-      const qs = new URLSearchParams({ orderNumber: ono.trim() }); if (ph.trim()) qs.set("phone", ph.trim());
-      const res = await fetch(`/api/orders/track?${qs.toString()}`);
-      const data = await res.json();
-      if (!res.ok || data.error) { setError(data.error || "Order not found"); setOrder(null); } else { setOrder(data.order || null); }
-    } catch { setError("Failed to fetch order. Please try again."); setOrder(null); }
-    finally { setLoading(false); }
+    const found = dataApi.getOrderByNumber(ono.trim());
+    if (found) {
+      if (ph.trim() && found.customerPhone !== ph.trim()) {
+        setError("Phone number does not match this order");
+        setOrder(null);
+      } else {
+        setOrder(found);
+      }
+    } else {
+      setError("Order not found");
+      setOrder(null);
+    }
+    setLoading(false);
   };
 
   const handleSubmit = (e: React.FormEvent) => { e.preventDefault(); doTrack(orderNumber, phone); };
